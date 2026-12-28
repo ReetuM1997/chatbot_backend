@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import Conversation, Message
 
-
+from django.contrib.auth.models import User
 class MessageSerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -39,3 +39,26 @@ class ConversationDetailSerializer(serializers.ModelSerializer):
             'updated_at',
             'messages'
         ]
+
+class UserRegistrationSerializer(serializers.ModelSerializer):
+
+    password = serializers.CharField(
+        write_only=True,
+        min_length=8
+    )
+
+    class Meta:
+        model = User
+        fields = ["username", "email", "password"]
+        extra_kwargs = {
+            "email": {"required": False}
+        }
+
+    def create(self, validated_data):
+        user = User.objects.create_user(
+            username=validated_data["username"],
+            email=validated_data.get("email", ""),
+            password=validated_data["password"]
+        )
+
+        return user

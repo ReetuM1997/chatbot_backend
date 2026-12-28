@@ -9,8 +9,10 @@ from apps.ai_engine.services import (
     generate_conversation_title,
 )
 logger = logging.getLogger(__name__)
-
-from .models import Conversation, Message
+from django.shortcuts import get_object_or_404
+from rest_framework.permissions import AllowAny
+from .serializers import UserRegistrationSerializer
+from apps.ai_engine.services import generate_ai_response
 
 from .serializers import (
     ConversationSerializer,
@@ -19,29 +21,19 @@ from .serializers import (
 )
 
 class ConversationListCreateView(generics.ListCreateAPIView):
-
-    queryset = Conversation.objects.all()
-
     serializer_class = ConversationSerializer
 
+    def get_queryset(self):
+        return Conversation.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
 class ConversationDetailView(generics.RetrieveDestroyAPIView):
-
-    queryset = Conversation.objects.all()
-
     serializer_class = ConversationDetailSerializer
 
-import logging
-
-from rest_framework import generics, status
-from rest_framework.response import Response
-
-from .models import Conversation, Message
-from .serializers import MessageSerializer
-from apps.ai_engine.services import generate_ai_response
-
-
-logger = logging.getLogger(__name__)
-
+    def get_queryset(self):
+        return Conversation.objects.filter(user=self.request.user)
 
 class MessageCreateView(generics.CreateAPIView):
 
@@ -53,8 +45,10 @@ class MessageCreateView(generics.CreateAPIView):
 
         # 1. Find the conversation
         try:
-            conversation = Conversation.objects.get(
-                id=conversation_id
+            conversation = get_object_or_404(
+                Conversation,
+                id=conversation_id,
+                user=request.user
             )
         except Conversation.DoesNotExist:
             return Response(
@@ -109,50 +103,50 @@ class MessageCreateView(generics.CreateAPIView):
         else:
             conversation.save()
 
-                # 5. Prepare conversation history for Groq
-                conversation_messages = [
-                    {
-                        "role": message["role"],
-                        "content": message["content"]
-                    }
-                    for message in previous_messages
-                ]
+        # 5. Prepare conversation history for Groq
+        conversation_messages = [
+            {
+                "role": message["role"],
+                "content": message["content"]
+            }
+            for message in previous_messages
+        ]
 
-                conversation_messages.append({
-                    "role": "user",
-                    "content": content
-                })
+        conversation_messages.append({
+            "role": "user",
+            "content": content
+        })
 
-                # 6. Generate AI response
-                try:
-                    ai_response = generate_ai_response(
-                        conversation_messages
+        # 6. Generate AI response
+        try:
+            ai_response = generate_ai_response(
+                conversation_messages
+            )
+
+            if not ai_response or not ai_response.strip():
+                raise ValueError("AI returned an empty response.")
+
+        except Exception:
+            logger.exception("AI response generation failed.")
+
+            return Response(
+                {
+                    "error": (
+                        "AI service is temporarily unavailable. "
+                        "Your message was saved. Please try again."
                     )
+                },
+                status=status.HTTP_502_BAD_GATEWAY
+            )
 
-                    if not ai_response or not ai_response.strip():
-                        raise ValueError("AI returned an empty response.")
+        # 7. Save assistant response
+        assistant_message = Message.objects.create(
+            conversation=conversation,
+            role='assistant',
+            content=ai_response.strip()
+        )
 
-                except Exception:
-                    logger.exception("AI response generation failed.")
-
-                    return Response(
-                        {
-                            "error": (
-                                "AI service is temporarily unavailable. "
-                                "Your message was saved. Please try again."
-                            )
-                        },
-                        status=status.HTTP_502_BAD_GATEWAY
-                    )
-
-                # 7. Save assistant response
-                assistant_message = Message.objects.create(
-                    conversation=conversation,
-                    role='assistant',
-                    content=ai_response.strip()
-                )
-
-                conversation.save()
+        conversation.save()
 
         # 8. Return both messages
         return Response(
@@ -167,3 +161,7 @@ class MessageCreateView(generics.CreateAPIView):
             },
             status=status.HTTP_201_CREATED
         )
+
+class UserRegistrationView(generics.CreateAPIView):
+    serializer_class = UserRegistrationSerializer
+    permission_classes = [AllowAny]
