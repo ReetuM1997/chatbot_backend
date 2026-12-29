@@ -8,11 +8,17 @@ from apps.ai_engine.services import (
     generate_ai_response,
     generate_conversation_title,
 )
+from rest_framework_simplejwt.views import TokenRefreshView
 logger = logging.getLogger(__name__)
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import AllowAny
 from .serializers import UserRegistrationSerializer
-from apps.ai_engine.services import generate_ai_response
+from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework.response import Response
+from rest_framework import status
+from django.conf import settings
+from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny
 
 from .serializers import (
     ConversationSerializer,
@@ -165,3 +171,57 @@ class MessageCreateView(generics.CreateAPIView):
 class UserRegistrationView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer
     permission_classes = [AllowAny]
+
+class CustomTokenObtainPairView(TokenObtainPairView):
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+
+        if response.status_code == status.HTTP_200_OK:
+            refresh_token = response.data.pop("refresh")
+
+            response.set_cookie(
+                key="refresh_token",
+                value=refresh_token,
+                httponly=True,
+                secure=not settings.DEBUG,
+                samesite="Lax",
+                max_age=24 * 60 * 60,
+                path="/api/token/refresh/",
+            )
+
+        return response
+
+class CustomTokenRefreshView(TokenRefreshView):
+
+    def post(self, request, *args, **kwargs):
+        refresh_token = request.COOKIES.get("refresh_token")
+
+        if not refresh_token:
+            return Response(
+                {"detail": "Refresh token not found."},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        request.data["refresh"] = refresh_token
+
+        response = super().post(request, *args, **kwargs)
+
+        return response
+
+class CustomLogoutView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        response = Response(
+            {"detail": "Logged out successfully."},
+            status=status.HTTP_200_OK
+        )
+
+        response.delete_cookie(
+            key="refresh_token",
+            path="/api/token/refresh/",
+            samesite="Lax",
+        )
+
+        return response
