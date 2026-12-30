@@ -1,5 +1,7 @@
 
 import logging
+from urllib import request
+from django.middleware.csrf import get_token
 from rest_framework.response import Response
 from rest_framework import generics, status
 from .models import Conversation, Message
@@ -19,6 +21,8 @@ from rest_framework import status
 from django.conf import settings
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
+from django.views.decorators.csrf import csrf_protect
+from django.utils.decorators import method_decorator
 
 from .serializers import (
     ConversationSerializer,
@@ -179,19 +183,22 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
         if response.status_code == status.HTTP_200_OK:
             refresh_token = response.data.pop("refresh")
+            
 
             response.set_cookie(
                 key="refresh_token",
                 value=refresh_token,
                 httponly=True,
-                secure=not settings.DEBUG,
+                secure=settings.REFRESH_COOKIE_SECURE,
                 samesite="Lax",
                 max_age=24 * 60 * 60,
                 path="/api/token/refresh/",
             )
 
-        return response
+            get_token(request)
 
+        return response
+@method_decorator(csrf_protect, name="dispatch")
 class CustomTokenRefreshView(TokenRefreshView):
 
     def post(self, request, *args, **kwargs):
